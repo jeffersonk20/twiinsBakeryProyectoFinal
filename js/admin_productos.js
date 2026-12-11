@@ -93,7 +93,7 @@
         document.querySelector("[data-product-count]").textContent = products.length;
         document.querySelector("[data-empty-list]").hidden = products.length > 0;
         list.innerHTML = products.map((product) => `<tr>
-            <td><div class="table-product">${product.tiene_imagen ? `<img src="${window.ProductStore.escapeHtml(product.imagen)}" alt="">` : '<span class="table-image-placeholder" aria-hidden="true">🍰</span>'}<strong>${window.ProductStore.escapeHtml(product.nombre)}</strong></div></td>
+            <td><div class="table-product">${product.tiene_imagen ? `<img src="${window.ProductStore.escapeHtml(product.imagen)}" alt="" loading="lazy" decoding="async">` : '<span class="table-image-placeholder" aria-hidden="true">🍰</span>'}<strong>${window.ProductStore.escapeHtml(product.nombre)}</strong></div></td>
             <td>${window.ProductStore.escapeHtml(product.categoria || "Sin categoría")}${product.se_vende_por_porciones ? `<br><small style="color:#059669;font-weight:600;display:inline-block;margin-top:4px;">🍰 ${product.numero_porciones} porc. · $${Number(product.precio_porcion).toFixed(2)} c/u</small>` : ''}</td>
             <td>${window.ProductStore.formatPrice(product.precio)}</td>
             <td>${product.stock}</td>

@@ -42,7 +42,7 @@
         const categoria = esPorcion ? "Porciones de Pasteles" : escapeHtml(producto.categoria || "Sin categoría");
         const imagen = escapeHtml(producto.imagen);
         const imagenMarkup = imagen
-            ? `<img src="${imagen}" alt="${nombre}" loading="lazy">`
+            ? `<img src="${imagen}" alt="${nombre}" loading="lazy" decoding="async">`
             : '<div class="product-image-placeholder" aria-hidden="true">🍰</div>';
 
         const precioHtml = (esPorcion && producto.precio_porcion)

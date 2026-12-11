@@ -469,7 +469,13 @@ def separar_sitios():
         rutas_permitidas = ["/static/"]
         if IA_HABILITADA:
             rutas_permitidas.append("/api/ia/")
-        if es_ruta_admin or request.path == "/favicon.ico" or request.path.startswith(tuple(rutas_permitidas)):
+        es_imagen_producto = bool(re.match(r"^/api/productos/\d+/imagen$", request.path))
+        if (
+            es_ruta_admin
+            or es_imagen_producto
+            or request.path == "/favicon.ico"
+            or request.path.startswith(tuple(rutas_permitidas))
+        ):
             return None
         abort(404)
 
@@ -1361,7 +1367,8 @@ def static_files(filename):
     else:
         return "Archivo no permitido", 404
 
-    return send_from_directory(carpeta, archivo)
+    max_age = 86400 if carpeta == "img" else 300
+    return send_from_directory(carpeta, archivo, max_age=max_age)
 
 
 @app.route("/img/<path:archivo>")
@@ -1440,7 +1447,7 @@ EVENTOS_DISPONIBLES = {
         "titulo": "Cumpleaños Inolvidables",
         "descripcion_corta": "Pasteles personalizados, cupcakes temáticos y detalles dulces para celebrar un año más de vida.",
         "descripcion": "Haz que cada cumpleaños sea una fiesta inolvidable con nuestros pasteles temáticos personalizados, cupcakes a juego y mesas de postres diseñadas para deleitar a todos tus invitados.",
-        "imagen": "https://crumblegf.com/wp-content/uploads/2022/09/IMG_7836-scaled.jpg",
+        "imagen": "/static/img/eventos/cumpleanos.jpg",
         "incluye": [
             "Pastel personalizado con diseño a elección",
             "Docena de cupcakes decorados en temática",
@@ -1461,7 +1468,7 @@ EVENTOS_DISPONIBLES = {
         "titulo": "Bodas de Ensueño",
         "descripcion_corta": "Pasteles de varios pisos de diseño elegante y estaciones de postres finos para el gran día.",
         "descripcion": "El momento más especial de tu vida merece un pastel extraordinario. Diseñamos pasteles nupciales de pisos elegantes con flores naturales o comestibles, macarons finos y estaciones dulces completas.",
-        "imagen": "https://i.pinimg.com/originals/81/20/10/812010c47bf072b813c0bab59b86d100.jpg",
+        "imagen": "/static/img/eventos/bodas.jpg",
         "incluye": [
             "Pastel de bodas de 2 o 3 niveles con acabados finos",
             "Mesa de degustación previa para la pareja",
@@ -1482,7 +1489,7 @@ EVENTOS_DISPONIBLES = {
         "titulo": "Logros & Graduaciones",
         "descripcion_corta": "Celebra metas alcanzadas con pasteles temáticos de birretes, diplomas y postres de gala.",
         "descripcion": "Celebra la culminación de un gran esfuerzo académico con nuestros paquetes de graduación. Pasteles con detalles de birrete, pergaminos comestibles y bocadillos dulces para compartir con familia y amigos.",
-        "imagen": "https://i.pinimg.com/736x/c9/01/b0/c901b0b6f95d5dba9ff31fb0753ce636.jpg",
+        "imagen": "/static/img/eventos/graduaciones.jpg",
         "incluye": [
             "Pastel con temática de carrera universitaria o colegio",
             "Birretes y diplomas en fondant comestible",
@@ -1503,7 +1510,7 @@ EVENTOS_DISPONIBLES = {
         "titulo": "Baby Shower & Revelación de Género",
         "descripcion_corta": "Pasteles de revelación con relleno sorpresa, colores pastel y detalles tiernos.",
         "descripcion": "Damos la bienvenida al nuevo integrante de la familia con ternura y dulzura. Especialistas en pasteles de revelación de sexo (gender reveal) con rellenos sorpresa, tonos pasteles y mini postres temáticos.",
-        "imagen": "https://i.pinimg.com/736x/5e/c6/a4/5ec6a4ad29c3cf91ff0922369052a1d1.jpg",
+        "imagen": "/static/img/eventos/baby-shower.jpg",
         "incluye": [
             "Pastel temático en tonos pastel o efecto sorpresa",
             "Relleno secreto para revelación (azul o rosa)",
@@ -1524,7 +1531,7 @@ EVENTOS_DISPONIBLES = {
         "titulo": "Aniversarios & Fechas Románticas",
         "descripcion_corta": "Pasteles corazón, cajas de postres gourmet y detalles románticos para celebrar el amor.",
         "descripcion": "Celebra otro año juntos con una experiencia dulce inolvidable. Creamos pasteles estilo vintage lambeth en forma de corazón, fresas cubiertas de chocolate belga y postres íntimos para dos o para toda la familia.",
-        "imagen": "https://i.pinimg.com/originals/7a/fd/b0/7afdb01b692ad27113fc297aab34477e.jpg",
+        "imagen": "/static/img/eventos/aniversarios.jpg",
         "incluye": [
             "Pastel vintage en forma de corazón o diseño romántico",
             "Caja de fresas bañadas en chocolate fino",
@@ -1545,7 +1552,7 @@ EVENTOS_DISPONIBLES = {
         "titulo": "Mesas de Postres & Candy Bar",
         "descripcion_corta": "Montajes elegantes y variados de bocadillos dulces, mini pasteles y postres para tus eventos.",
         "descripcion": "Sorprende a tus invitados con una mesa de postres espectacular diseñada a la medida. Seleccionamos y montamos una variedad de postres miniatura, vasitos gourmet, tartaletas, macarons y pasteles que lucirán increíbles en tu celebración.",
-        "imagen": "https://images.unsplash.com/photo-1535141192574-5d4897c13136?auto=format&fit=crop&w=600&q=80",
+        "imagen": "/static/img/eventos/mesa-de-postres.jpg",
         "incluye": [
             "Selección de 4 a 6 variedades de postres individuales o miniaturas",
             "Montaje y ambientación temática con bases y vajilla en préstamo",
@@ -2496,6 +2503,7 @@ def _producto_publico(registro, incluir_stock=False):
         if "tiene_imagen" in registro
         else (registro.get("imagen") and registro.get("tipo_imagen"))
     )
+    version_imagen = re.sub(r"\D", "", str(registro.get("fecha_actualizacion") or ""))
     producto = {
         "id": registro["id_producto"],
         "nombre": registro["nombre"],
@@ -2512,7 +2520,7 @@ def _producto_publico(registro, incluir_stock=False):
         "genera_puntos": bool(registro.get("genera_puntos", True) if registro.get("genera_puntos") is not None else True),
         "tiene_imagen": tiene_imagen,
         "imagen": (
-            url_for("imagen_producto", producto_id=registro["id_producto"])
+            url_for("imagen_producto", producto_id=registro["id_producto"], v=version_imagen or None)
             if tiene_imagen
             else ""
         ),
@@ -2536,6 +2544,7 @@ def _obtener_productos(solo_disponibles, incluir_stock=False):
                    COALESCE(p.puntos_canje, 50) AS puntos_canje,
                    COALESCE(p.genera_puntos, 1) AS genera_puntos,
                    COALESCE(i.stock, CASE WHEN p.disponible = TRUE THEN 1 ELSE 0 END) AS stock,
+                   p.fecha_actualizacion,
                    (p.imagen IS NOT NULL AND p.tipo_imagen IS NOT NULL) AS tiene_imagen
             FROM PRODUCTO p
             LEFT JOIN INVENTARIO i ON i.id_pastel = p.id_producto
@@ -2717,11 +2726,14 @@ def imagen_producto(producto_id):
         imagen = cursor.fetchone()
         if not imagen:
             abort(404)
-        return send_file(
-            BytesIO(imagen[0]),
+        datos = imagen[0].encode("latin1") if isinstance(imagen[0], str) else bytes(imagen[0])
+        respuesta = send_file(
+            BytesIO(datos),
             mimetype=imagen[1],
-            max_age=0,
+            max_age=86400,
         )
+        respuesta.set_etag(hashlib.md5(datos).hexdigest())
+        return respuesta.make_conditional(request)
     finally:
         if cursor:
             cursor.close()
@@ -2829,11 +2841,11 @@ def api_subir_foto_perfil():
 # ==============================================================================
 
 IMAGENES_CARRUSEL_DEFAULT = [
-    {"id": "def-1", "url": "https://images.unsplash.com/photo-1578985545062-69928b1d9587?auto=format&fit=crop&w=1400&q=90"},
-    {"id": "def-2", "url": "https://images.unsplash.com/photo-1588195538326-c5b1e9f80a1b?auto=format&fit=crop&w=1400&q=90"},
-    {"id": "def-3", "url": "https://images.unsplash.com/photo-1550617931-e17a7b70dce2?auto=format&fit=crop&w=1400&q=90"},
-    {"id": "def-4", "url": "https://images.unsplash.com/photo-1563729784474-d77dbb933a9e?auto=format&fit=crop&w=1400&q=90"},
-    {"id": "def-5", "url": "https://images.unsplash.com/photo-1535141192574-5d4897c13136?auto=format&fit=crop&w=1400&q=90"},
+    {"id": "def-1", "url": "/static/img/carrusel/carrusel-1.jpg"},
+    {"id": "def-2", "url": "/static/img/carrusel/carrusel-2.jpg"},
+    {"id": "def-3", "url": "/static/img/carrusel/carrusel-3.jpg"},
+    {"id": "def-4", "url": "/static/img/carrusel/carrusel-4.jpg"},
+    {"id": "def-5", "url": "/static/img/carrusel/carrusel-5.jpg"},
 ]
 
 
@@ -3064,7 +3076,8 @@ def api_admin_producto(producto_id):
                 disponible = %s, en_vitrina = %s,
                 se_vende_por_porciones = %s, numero_porciones = %s, precio_porcion = %s,
                 canjeable_puntos = %s, puntos_canje = %s, genera_puntos = %s,
-                imagen = %s, tipo_imagen = %s
+                imagen = %s, tipo_imagen = %s,
+                fecha_actualizacion = CURRENT_TIMESTAMP
             WHERE id_producto = %s
             """,
             (

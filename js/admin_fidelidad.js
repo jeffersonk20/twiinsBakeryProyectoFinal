@@ -311,7 +311,7 @@
                 <tr data-prod-row="${p.id}">
                     <td>
                         <div style="display:flex;align-items:center;gap:10px;">
-                            ${p.tiene_imagen ? `<img src="${escapeHtml(p.imagen)}" alt="" class="table-product-thumb">` : '<span style="font-size:24px;">🍰</span>'}
+                            ${p.tiene_imagen ? `<img src="${escapeHtml(p.imagen)}" alt="" class="table-product-thumb" loading="lazy" decoding="async">` : '<span style="font-size:24px;">🍰</span>'}
                             <div>
                                 <strong>${escapeHtml(p.nombre)}</strong><br>
                                 <small style="color:#728186;">${escapeHtml(p.categoria || 'Sin categoría')} · $${Number(p.precio).toFixed(2)}</small>

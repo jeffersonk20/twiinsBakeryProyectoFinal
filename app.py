@@ -2532,7 +2532,7 @@ def _obtener_productos(solo_disponibles, incluir_stock=False):
                    p.disponible, p.en_vitrina,
                    COALESCE(p.se_vende_por_porciones, 0) AS se_vende_por_porciones,
                    p.numero_porciones, p.precio_porcion,
-                   COALESCE(p.canjeable_puntos, p.es_canjeable, 0) AS canjeable_puntos,
+                   COALESCE(p.canjeable_puntos, 0) AS canjeable_puntos,
                    COALESCE(p.puntos_canje, 50) AS puntos_canje,
                    COALESCE(p.genera_puntos, 1) AS genera_puntos,
                    COALESCE(i.stock, CASE WHEN p.disponible = TRUE THEN 1 ELSE 0 END) AS stock,
@@ -7702,7 +7702,7 @@ def api_admin_fidelidad_configuracion():
         cursor.execute(
             """
             SELECT p.id_producto, p.nombre, p.categoria, p.precio,
-                   COALESCE(p.canjeable_puntos, p.es_canjeable, 0) AS canjeable_puntos,
+                   COALESCE(p.canjeable_puntos, 0) AS canjeable_puntos,
                    COALESCE(p.puntos_canje, 50) AS puntos_canje,
                    COALESCE(p.genera_puntos, 1) AS genera_puntos,
                    p.imagen, p.tipo_imagen

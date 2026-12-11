@@ -11,6 +11,7 @@ from flask import (
     session,
     send_from_directory,
     send_file,
+    Response,
     has_request_context,
 )
 
@@ -163,12 +164,17 @@ def _registrar_peticion_http(response):
 # ==============================================================================
 # INTEGRACIÓN DEL ASISTENTE DE IA (GEMINI RAG CON AISLAMIENTO POR ROL)
 # ==============================================================================
-try:
-    # pyrefly: ignore[missing-import]
-    from ia_asistente import ia_bp
-    app.register_blueprint(ia_bp)
-except Exception as err:
-    app.logger.warning("No se pudo cargar el módulo ia_asistente: %s", err)
+IA_HABILITADA = os.getenv("IA_HABILITADA", "true").strip().lower() in ("1", "true", "yes", "si", "on")
+
+if IA_HABILITADA:
+    try:
+        # pyrefly: ignore[missing-import]
+        from ia_asistente import ia_bp
+        app.register_blueprint(ia_bp)
+    except Exception as err:
+        app.logger.warning("No se pudo cargar el módulo ia_asistente: %s", err)
+else:
+    app.logger.info("Asistente de IA deshabilitado por configuración (IA_HABILITADA=false).")
 
 app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024  # 100 MB para admitir carrusel y fotos de perfil de hasta 20 MB
 
@@ -460,8 +466,10 @@ def separar_sitios():
     if APP_MODE == "admin":
         if request.path == "/":
             return redirect(url_for("admin_login"))
-        # Permitir rutas estáticas y endpoints del Asistente de IA en modo admin
-        if es_ruta_admin or request.path.startswith(("/static/", "/api/ia/")):
+        rutas_permitidas = ["/static/"]
+        if IA_HABILITADA:
+            rutas_permitidas.append("/api/ia/")
+        if es_ruta_admin or request.path == "/favicon.ico" or request.path.startswith(tuple(rutas_permitidas)):
             return None
         abort(404)
 
@@ -840,7 +848,9 @@ def crear_enlace_pago(pedido_id, monto, nombre_producto):
         raise ValueError("Los datos del enlace de pago no son válidos.")
 
     correo_comercio = os.getenv("MAIL_USERNAME", "jeffersonk20castillo@gmail.com").strip()
-    if has_request_context():
+    if APP_MODE == "admin" and CLIENT_URL:
+        url_base = CLIENT_URL.strip().rstrip("/")
+    elif has_request_context():
         # Tomar la URL base exacta de la petición actual (ej. http://127.0.0.1:5000 o https://dominio.com)
         url_base = request.host_url.rstrip("/")
     else:
@@ -1328,6 +1338,12 @@ def _marcar_pago_aprobado(datos_webhook):
 def static_files(filename):
     if APP_MODE == "customer" and filename.startswith(("css/admin_", "js/admin_")):
         abort(404)
+
+    if not IA_HABILITADA:
+        if filename == "js/ia_chat.js":
+            return Response("// Asistente de IA deshabilitado en este entorno.\n", mimetype="application/javascript")
+        if filename == "css/ia_chat.css":
+            return Response("/* Asistente de IA deshabilitado en este entorno. */\n", mimetype="text/css")
 
     # Solo permitir archivos estáticos de la aplicación
     if filename.startswith("css/"):

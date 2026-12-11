@@ -8,6 +8,10 @@ services:
     envVars:
       - key: APP_MODE
         value: customer
+      - key: FLASK_DEBUG
+        value: "false"
+      - key: IA_HABILITADA
+        value: "false"
       - key: URL_BASE_TUWEB
         sync: false
       - key: DB_TYPE
@@ -46,6 +50,10 @@ services:
     envVars:
       - key: APP_MODE
         value: admin
+      - key: FLASK_DEBUG
+        value: "false"
+      - key: IA_HABILITADA
+        value: "false"
       - key: CLIENT_URL
         sync: false
       - key: URL_BASE_TUWEB

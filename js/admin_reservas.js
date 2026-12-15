@@ -301,6 +301,26 @@
                 ? "Aceptar reserva (anticipo o total pagado; pasar a Confirmada y avisar al cliente)"
                 : "Confirmar reserva tras recibir el anticipo en tienda y avisar al cliente";
 
+            const itemsList = Array.isArray(reservation.items) ? reservation.items : [];
+            const isMulti = itemsList.length > 1;
+            const productCellHtml = isMulti
+                ? `<div class="product-cell">
+                    <span class="multi-summary-badge">${itemsList.length} productos · ${reservation.cantidad} u.</span>
+                    <ul class="multi-items-list">
+                        ${itemsList.map((it) => `
+                            <li title="${escapeHtml(it.nombre)}">
+                                <span class="multi-item-name">${escapeHtml(it.nombre)}</span>
+                                <span class="multi-item-meta"><strong class="multi-item-qty">×${it.cantidad}</strong><span class="multi-item-price">${formatPrice(it.subtotal)}</span></span>
+                            </li>
+                        `).join("")}
+                    </ul>
+                </div>`
+                : `<div class="product-cell">
+                    <strong>${escapeHtml(reservation.producto)}</strong>
+                    ${(reservation.producto && reservation.producto.toLowerCase().includes("porcion")) ? `<span style="background:#fdf2f8;color:#be185d;border:1px solid #fbcfe8;font-size:10px;font-weight:700;padding:1px 6px;border-radius:8px;display:inline-block;margin:2px 0;">🍰 Porciones</span><br>` : ''}
+                    <span>${reservation.cantidad} ${(reservation.producto && reservation.producto.toLowerCase().includes("porcion")) ? "porción(es)" : "unidad(es)"} · ${formatPrice(reservation.precio_unitario)} c/u</span>
+                </div>`;
+
             return `<tr>
                 <td><div class="reservation-id">
                     <strong>${escapeHtml(reservation.codigo)}</strong>
@@ -308,11 +328,7 @@
                     <span>${escapeHtml(reservation.cliente)}</span>
                     <span>${escapeHtml(reservation.correo)}</span>
                 </div></td>
-                <td><div class="product-cell">
-                    <strong>${escapeHtml(reservation.producto)}</strong>
-                    ${(reservation.producto && reservation.producto.toLowerCase().includes("porcion")) ? `<span style="background:#fdf2f8;color:#be185d;border:1px solid #fbcfe8;font-size:10px;font-weight:700;padding:1px 6px;border-radius:8px;display:inline-block;margin:2px 0;">🍰 Porciones</span><br>` : ''}
-                    <span>${reservation.cantidad} ${(reservation.producto && reservation.producto.toLowerCase().includes("porcion")) ? "porción(es)" : "unidad(es)"} · ${formatPrice(reservation.precio_unitario)} c/u</span>
-                </div></td>
+                <td>${productCellHtml}</td>
                 <td>${displayDate(reservation.fecha_retiro)}</td>
                 <td><div class="amount-cell">
                     <strong>${formatPrice(reservation.total)}</strong>
@@ -386,6 +402,11 @@
         if (editForm.elements.correo) editForm.elements.correo.value = reservation.correo || "";
         editForm.elements.telefono.value = reservation.telefono;
         editForm.elements.cantidad.value = reservation.cantidad;
+        const isMulti = Array.isArray(reservation.items) && reservation.items.length > 1;
+        editForm.elements.cantidad.disabled = isMulti;
+        editForm.elements.cantidad.title = isMulti
+            ? "Esta reserva tiene múltiples productos; edita los datos o el estado."
+            : "";
         editForm.elements.fecha.value = localDate;
         editForm.elements.hora.value = localTime;
         editForm.elements.estado.value = reservation.estado;
@@ -702,14 +723,17 @@
         event.preventDefault();
         const form = new FormData(editForm);
         const fechaRetiro = `${form.get("fecha")}T${form.get("hora")}:00`;
+        const correoRaw = form.get("correo") ? form.get("correo").trim().toLowerCase() : "";
         const updates = {
             nombre_cliente: form.get("nombre_cliente"),
-            correo: form.get("correo") ? form.get("correo").trim().toLowerCase() : "",
+            correo: correoRaw,
             telefono: form.get("telefono"),
-            cantidad: Number(form.get("cantidad")),
             fecha_retiro: fechaRetiro,
             estado: editForm.elements.estado.value
         };
+        if (!editForm.elements.cantidad.disabled) {
+            updates.cantidad = Number(form.get("cantidad"));
+        }
         try {
             await readResponse(await fetch(`/api/admin/reservas/${editForm.elements.id.value}`, {
                 method: "PATCH",

@@ -44,6 +44,5 @@ limpiar_bd_*.py
 scratch/
 .DS_Store
 Thumbs.db
-.env
 twins_bakery.db
-twins_bakery.db
+*.db

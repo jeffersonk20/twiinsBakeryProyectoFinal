@@ -576,9 +576,198 @@ tbody tr:last-child td { border-bottom: 0; }
     transition: all .14s ease;
 }
 .row-select-btn:hover { background: #effaf8; border-color: var(--teal); }
-.native-products-table tr.is-selected .row-select-btn {
+.native-products-table tr.is-selected .row-select-btn,
+.row-select-btn.in-cart {
     background: var(--pink);
     border-color: var(--pink);
+    color: #fff;
+}
+
+/* ── CARRITO MULTI-PRODUCTO EN NUEVA RESERVA ── */
+.cart-box {
+    margin-bottom: 18px;
+    padding: 14px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #fff6f9, #fffaf4);
+    border: 1px solid #f4d6e0;
+}
+.cart-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+.cart-header h3 {
+    margin: 2px 0 0;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.cart-clear-btn {
+    border: 1px solid #f3c2d2;
+    background: #fff;
+    color: var(--pink-dark);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all .15s;
+}
+.cart-clear-btn:hover {
+    background: #ffe9f0;
+    border-color: var(--pink);
+}
+.cart-items-list {
+    display: grid;
+    gap: 8px;
+    max-height: 290px;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+.cart-empty {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 12px;
+    border: 1px dashed #e7c5d1;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.75);
+    color: var(--muted);
+    font-size: 12px;
+}
+.cart-empty span { font-size: 22px; }
+.cart-empty p { margin: 0; line-height: 1.4; }
+.cart-item-card {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    padding: 10px;
+    border-radius: 10px;
+    background: #fff;
+    border: 1px solid #efe1e6;
+    box-shadow: 0 2px 6px rgba(18, 63, 73, 0.04);
+}
+.cart-item-thumb {
+    width: 44px;
+    height: 44px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #fff0f4;
+    display: grid;
+    place-items: center;
+    font-size: 20px;
+}
+.cart-item-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.cart-item-info { min-width: 0; }
+.cart-item-info strong {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.cart-item-meta {
+    font-size: 11px;
+    color: var(--teal-dark);
+    font-weight: 600;
+    margin-top: 1px;
+}
+.cart-mode-toggle {
+    display: inline-flex;
+    gap: 4px;
+    margin-top: 6px;
+}
+.cart-mode-btn {
+    border: 1px solid #d9e5e7;
+    background: #f8fbfb;
+    color: #4f696f;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+.cart-mode-btn.is-active {
+    background: #ffeef4;
+    border-color: var(--pink);
+    color: var(--pink-dark);
+}
+.cart-item-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+}
+.cart-qty-control {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid #dfeae9;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #fafdfc;
+}
+.cart-qty-btn {
+    width: 24px;
+    height: 26px;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font-weight: 700;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+}
+.cart-qty-btn:hover { background: #e8f5f4; }
+.cart-qty-input {
+    width: 36px;
+    height: 26px;
+    border: 0;
+    border-left: 1px solid #dfeae9;
+    border-right: 1px solid #dfeae9;
+    background: #fff;
+    text-align: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+    padding: 0;
+}
+.cart-item-bottom {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.cart-item-subtotal {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink);
+}
+.cart-remove-btn {
+    border: 0;
+    background: #fff0f3;
+    color: #b91c43;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+}
+.cart-remove-btn:hover {
+    background: var(--pink);
     color: #fff;
 }
 .empty-table-cell {

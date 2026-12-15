@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#123f49">
     <title>Nueva Reserva | TWIINS Bakery Admin</title>
-    <link rel="stylesheet" href="{{ url_for('static_files', filename='css/admin_nueva_reserva.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static_files', filename='css/admin_nueva_reserva.css', v='20261215') }}">
     <link rel="stylesheet" href="{{ url_for('static_files', filename='css/admin_sidebar.css') }}">
     <link rel="stylesheet" href="{{ url_for('static_files', filename='css/ia_chat.css') }}">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -69,63 +69,31 @@
                         </div>
                     </div>
 
-                    <!-- Banner del producto seleccionado (con imagen, nombre y precio) -->
-                    <div class="selected-product-banner" data-selected-banner>
-                        <div class="banner-img" data-selected-image>
-                            {% if productos and productos[0].imagen %}
-                            <img src="{{ productos[0].imagen }}" alt="{{ productos[0].nombre }}" id="form-img">
-                            {% else %}
-                            <span class="cake-emoji" aria-hidden="true">🍰</span>
-                            {% endif %}
-                        </div>
-                        <div class="banner-info">
-                            <span class="banner-badge">Producto seleccionado</span>
-                            <h3 id="form-product-name">
-                                {% if productos %}{{ productos[0].nombre }}{% else %}Selecciona un producto{% endif %}
-                            </h3>
-                            <p class="banner-price" id="form-product-price">
-                                Desde ${% if productos %}{{ "%.2f"|format(productos[0].precio) }}{% else %}0.00{% endif %}
-                            </p>
-                        </div>
-                    </div>
-
-                    <!-- Formulario nativo conectado al backend Python (Flask) -->
+                    <!-- Lista de productos agregados a la reserva -->
                     <form method="post" action="{{ url_for('admin_nueva_reserva') }}" class="native-reservation-form" data-reservation-form>
                         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                        <input type="hidden" name="producto_id" id="form-producto-id" value="{% if productos %}{{ productos[0].id }}{% endif %}">
+                        <input type="hidden" name="items_json" id="form-items-json" value="[]">
 
-                        <!-- Modalidad de venta (para pasteles que se venden por porciones) -->
-                        <div class="field" id="wrap-tipo-venta" style="display: none; margin-bottom: 16px;">
-                            <label style="font-weight: 600; font-size: 13px; color: #153e49; margin-bottom: 8px; display: block;">Modalidad de venta</label>
-                            <div class="tipo-venta-options" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-                                <label class="tipo-venta-card" id="card-tipo-porciones" style="display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 2px solid #f23271; border-radius: 12px; cursor: pointer; background: #fff5f8; transition: all 0.2s;">
-                                    <input type="radio" name="tipo_venta" value="porciones" id="radio-tipo-porciones" checked style="accent-color: #f23271;">
-                                    <div>
-                                        <strong style="display: block; font-size: 13px; color: #1e293b;">🍰 Por porciones</strong>
-                                        <small id="tipo-porciones-desc" style="color: #64748b; font-size: 11px;">$0.00 c/u</small>
-                                    </div>
-                                </label>
-                                <label class="tipo-venta-card" id="card-tipo-completo" style="display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 12px; cursor: pointer; background: #ffffff; transition: all 0.2s;">
-                                    <input type="radio" name="tipo_venta" value="completo" id="radio-tipo-completo" style="accent-color: #f23271;">
-                                    <div>
-                                        <strong style="display: block; font-size: 13px; color: #1e293b;">🎂 Pastel completo</strong>
-                                        <small id="tipo-completo-desc" style="color: #64748b; font-size: 11px;">$0.00 (entero)</small>
-                                    </div>
-                                </label>
+                        <div class="cart-box" data-cart-panel>
+                            <div class="cart-header">
+                                <div>
+                                    <span class="banner-badge">Pedido actual</span>
+                                    <h3>Productos en la reserva <span class="badge-count" data-cart-count>0</span></h3>
+                                </div>
+                                <button type="button" class="cart-clear-btn" data-clear-cart hidden>Vaciar lista</button>
+                            </div>
+                            <div class="cart-items-list" data-cart-items>
+                                <div class="cart-empty">
+                                    <span>🛒</span>
+                                    <p>Agrega uno o varios productos desde el catálogo de la derecha usando <strong>«+ Agregar»</strong>.</p>
+                                </div>
                             </div>
                         </div>
 
-                        <div class="form-row">
-                            <div class="field">
-                                <label for="input-cantidad" id="label-input-cantidad">Cantidad</label>
-                                <input id="input-cantidad" name="cantidad" type="number" min="1" max="30" value="1" required data-qty-input>
-                                <small id="cantidad-ayuda-admin" style="color: #64748b; font-size: 11px; display: none; margin-top: 4px;"></small>
-                            </div>
-                            <div class="field">
-                                <label for="input-fecha" id="label-input-fecha">Fecha de retiro (mínimo 5 días)</label>
-                                <input id="input-fecha" name="fecha" type="date" min="{{ fecha_minima_retiro }}" value="{{ fecha_minima_retiro }}" required data-date-input data-fecha-hoy="{{ fecha_hoy }}" data-fecha-5dias="{{ fecha_minima_retiro }}">
-                                <small id="fecha-ayuda-admin" style="color: #64748b; font-size: 11px; display: block; margin-top: 4px;">Las reservas de pasteles completos requieren al menos 5 días de anticipación.</small>
-                            </div>
+                        <div class="field">
+                            <label for="input-fecha" id="label-input-fecha">Fecha de retiro</label>
+                            <input id="input-fecha" name="fecha" type="date" min="{{ fecha_hoy }}" value="{{ fecha_minima_retiro }}" required data-date-input data-fecha-hoy="{{ fecha_hoy }}" data-fecha-5dias="{{ fecha_minima_retiro }}">
+                            <small id="fecha-ayuda-admin" style="color: #64748b; font-size: 11px; display: block; margin-top: 4px;">Agrega productos para calcular la anticipación requerida.</small>
                         </div>
 
                         <div class="form-row">
@@ -156,11 +124,11 @@
                         <div class="financial-summary">
                             <div class="summary-box">
                                 <span>Total del pedido</span>
-                                <strong id="summary-total">${% if productos %}{{ "%.2f"|format(productos[0].precio) }}{% else %}0.00{% endif %}</strong>
+                                <strong id="summary-total">$0.00</strong>
                             </div>
                             <div class="summary-box highlight">
                                 <span>Anticipo requerido (50%)</span>
-                                <strong id="summary-deposit">${% if productos %}{{ "%.2f"|format(productos[0].precio / 2) }}{% else %}0.00{% endif %}</strong>
+                                <strong id="summary-deposit">$0.00</strong>
                             </div>
                         </div>
 
@@ -191,7 +159,7 @@
                     <div class="panel-header">
                         <div>
                             <p class="eyebrow">Catálogo disponible</p>
-                            <h2>Seleccionar producto de la vitrina <span class="badge-count" data-product-count>{{ productos|length }}</span></h2>
+                            <h2>Agregar productos de la vitrina <span class="badge-count" data-product-count>{{ productos|length }}</span></h2>
                         </div>
                     </div>
 
@@ -248,11 +216,16 @@
                                         </div>
                                     </td>
                                     <td><span class="category-tag">{{ prod.categoria or 'General' }}</span></td>
-                                    <td><strong class="price-value">${{ "%.2f"|format(prod.precio) }}</strong></td>
+                                    <td>
+                                        <strong class="price-value">${{ "%.2f"|format(prod.precio) }}</strong>
+                                        {% if prod.se_vende_por_porciones and prod.precio_porcion %}
+                                        <small style="display:block;color:#be185d;font-size:10px;font-weight:600;">Porción: ${{ "%.2f"|format(prod.precio_porcion) }} ({{ prod.numero_porciones or 0 }} disp.)</small>
+                                        {% endif %}
+                                    </td>
                                     <td><span class="stock-badge available">Disponible</span></td>
                                     <td style="text-align: right;">
                                         <button type="button" class="row-select-btn" data-select-prod="{{ prod.id }}">
-                                            Seleccionar
+                                            + Agregar
                                         </button>
                                     </td>
                                 </tr>
@@ -296,7 +269,7 @@
                                 </td>
                                 <td>
                                     <strong>{{ res.producto }}</strong>
-                                    <span class="res-subtext">{{ res.cantidad }} unidad(es)</span>
+                                    <span class="res-subtext">{% if res.total_items > 1 %}{{ res.total_items }} productos · {% endif %}{{ res.cantidad }} unidad(es)</span>
                                 </td>
                                 <td><span class="res-date-text">{{ res.fecha_retiro }}</span></td>
                                 <td>
@@ -332,7 +305,7 @@
         </div>
     </div>
 
-    <script src="{{ url_for('static_files', filename='js/admin_nueva_reserva.js') }}" defer></script>
+    <script src="{{ url_for('static_files', filename='js/admin_nueva_reserva.js', v='20261215') }}" defer></script>
     <script src="{{ url_for('static_files', filename='js/admin_sidebar.js') }}" defer></script>
     <script src="{{ url_for('static_files', filename='js/ia_chat.js') }}" defer></script>
 </body>

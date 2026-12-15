@@ -25,6 +25,7 @@ from dotenv import load_dotenv
 import os
 import sys
 import logging
+import json
 import re
 import socket
 from functools import wraps
@@ -629,7 +630,89 @@ def _administrador_activo(admin_id):
             conexion.close()
 
 
+def _adjuntar_detalles_reservas(cursor, filas):
+    """Agrega la lista completa de productos (DETALLE_RESERVA) a cada reserva sin duplicar filas."""
+    if not filas:
+        return filas
+    ids = [f["id_reserva"] for f in filas]
+    placeholders = ", ".join(["%s"] * len(ids))
+    cursor.execute(
+        f"""
+        SELECT id_detalle, id_reserva, id_pastel, nombre_producto,
+               precio_unitario, cantidad,
+               COALESCE(es_porcion, 0) AS es_porcion,
+               numero_porciones
+        FROM DETALLE_RESERVA
+        WHERE id_reserva IN ({placeholders})
+        ORDER BY id_detalle ASC
+        """,
+        tuple(ids),
+    )
+    detalles_por_reserva = {}
+    for det in cursor.fetchall():
+        rid = det["id_reserva"]
+        cant = int(det["cantidad"] or 0)
+        pu = float(det["precio_unitario"] or 0)
+        detalles_por_reserva.setdefault(rid, []).append({
+            "id_detalle": det["id_detalle"],
+            "id_pastel": det["id_pastel"],
+            "nombre": det["nombre_producto"],
+            "cantidad": cant,
+            "precio_unitario": pu,
+            "subtotal": round(pu * cant, 2),
+            "es_porcion": bool(det.get("es_porcion", False)),
+            "numero_porciones": det.get("numero_porciones"),
+        })
+
+    for fila in filas:
+        items = detalles_por_reserva.get(fila["id_reserva"], [])
+        fila["items"] = items
+        fila["total_items"] = len(items)
+        if len(items) == 1:
+            fila["nombre_producto"] = items[0]["nombre"]
+            fila["cantidad"] = items[0]["cantidad"]
+            fila["precio_unitario"] = items[0]["precio_unitario"]
+            fila["es_porcion"] = 1 if items[0]["es_porcion"] else 0
+            fila["numero_porciones"] = items[0].get("numero_porciones")
+        elif len(items) > 1:
+            total_unidades = sum(it["cantidad"] for it in items)
+            fila["nombre_producto"] = ", ".join(f"{it['nombre']} (×{it['cantidad']})" for it in items)
+            fila["cantidad"] = total_unidades
+            fila["precio_unitario"] = round(float(fila.get("total") or 0) / max(1, total_unidades), 2)
+            fila["es_porcion"] = 0
+            fila["numero_porciones"] = None
+        else:
+            fila["nombre_producto"] = fila.get("nombre_producto") or "Pedido en tienda"
+            fila["cantidad"] = int(fila.get("cantidad") or 0)
+            fila["precio_unitario"] = float(fila.get("precio_unitario") or 0)
+            fila["es_porcion"] = int(fila.get("es_porcion") or 0)
+            fila["numero_porciones"] = fila.get("numero_porciones")
+    return filas
+
+
+def _resumen_productos_reserva(cursor, reserva_id):
+    """Devuelve (nombre_producto_resumen, cantidad_total) para correos y pasarelas de una reserva."""
+    cursor.execute(
+        """
+        SELECT nombre_producto, cantidad
+        FROM DETALLE_RESERVA
+        WHERE id_reserva = %s
+        ORDER BY id_detalle ASC
+        """,
+        (reserva_id,),
+    )
+    detalles = cursor.fetchall() or []
+    if not detalles:
+        return "Pedido TWINS Bakery", 1
+    if len(detalles) == 1:
+        return detalles[0]["nombre_producto"], int(detalles[0]["cantidad"] or 1)
+    resumen = ", ".join(f"{d['nombre_producto']} (×{int(d['cantidad'] or 1)})" for d in detalles)
+    total_unidades = sum(int(d["cantidad"] or 0) for d in detalles)
+    return resumen, total_unidades
+
+
 def _normalizar_reserva(registro):
+    items = registro.get("items", [])
     return {
         "id": registro["id_reserva"],
         "codigo": registro["codigo"],
@@ -648,6 +731,8 @@ def _normalizar_reserva(registro):
         "pago_estado": registro["pago_estado"],
         "es_canje_fidelidad": bool(registro.get("es_canje_fidelidad", False)),
         "puntos_usados": int(registro.get("puntos_usados", 0) or 0),
+        "items": items,
+        "total_items": int(registro.get("total_items", len(items) or 1)),
     }
 
 
@@ -662,25 +747,22 @@ def _notificar_reserva_confirmada(reserva_id):
             """
             SELECT r.codigo, r.nombre_cliente,
                    COALESCE(NULLIF(r.correo, ''), c.correo, '') AS correo,
-                   r.total, r.monto_pagado, r.fecha_retiro,
-                   d.nombre_producto, d.cantidad
+                   r.total, r.monto_pagado, r.fecha_retiro
             FROM RESERVA r
             LEFT JOIN CLIENTE c ON c.id_cliente = r.id_cliente
-            JOIN DETALLE_RESERVA d ON d.id_reserva = r.id_reserva
             WHERE r.id_reserva = %s
-            ORDER BY d.id_detalle ASC
-            LIMIT 1
             """,
             (reserva_id,),
         )
         datos = cursor.fetchone()
         if datos and datos.get("correo"):
+            nombre_prod_resumen, cant_total = _resumen_productos_reserva(cursor, reserva_id)
             enviar_correo_reserva_aceptada(
                 destinatario=datos["correo"],
                 nombre=datos["nombre_cliente"],
                 codigo=datos["codigo"],
-                nombre_producto=datos["nombre_producto"],
-                cantidad=datos["cantidad"],
+                nombre_producto=nombre_prod_resumen,
+                cantidad=cant_total,
                 total=datos["total"],
                 monto_pagado=datos["monto_pagado"],
                 fecha_retiro=datos["fecha_retiro"],
@@ -705,25 +787,22 @@ def _notificar_reserva_lista(reserva_id):
             """
             SELECT r.codigo, r.nombre_cliente,
                    COALESCE(NULLIF(r.correo, ''), c.correo, '') AS correo,
-                   r.total, r.monto_pagado, r.fecha_retiro,
-                   d.nombre_producto, d.cantidad
+                   r.total, r.monto_pagado, r.fecha_retiro
             FROM RESERVA r
             LEFT JOIN CLIENTE c ON c.id_cliente = r.id_cliente
-            JOIN DETALLE_RESERVA d ON d.id_reserva = r.id_reserva
             WHERE r.id_reserva = %s
-            ORDER BY d.id_detalle ASC
-            LIMIT 1
             """,
             (reserva_id,),
         )
         datos = cursor.fetchone()
         if datos and datos.get("correo"):
+            nombre_prod_resumen, cant_total = _resumen_productos_reserva(cursor, reserva_id)
             enviar_correo_reserva_lista(
                 destinatario=datos["correo"],
                 nombre=datos["nombre_cliente"],
                 codigo=datos["codigo"],
-                nombre_producto=datos["nombre_producto"],
-                cantidad=datos["cantidad"],
+                nombre_producto=nombre_prod_resumen,
+                cantidad=cant_total,
                 total=datos["total"],
                 monto_pagado=datos["monto_pagado"],
                 fecha_retiro=datos["fecha_retiro"],
@@ -751,25 +830,22 @@ def _notificar_reserva_rechazada(reserva_id, motivo=None):
             """
             SELECT r.codigo, r.nombre_cliente,
                    COALESCE(NULLIF(r.correo, ''), c.correo, '') AS correo,
-                   r.total, r.fecha_retiro,
-                   d.nombre_producto, d.cantidad
+                   r.total, r.fecha_retiro
             FROM RESERVA r
             LEFT JOIN CLIENTE c ON c.id_cliente = r.id_cliente
-            JOIN DETALLE_RESERVA d ON d.id_reserva = r.id_reserva
             WHERE r.id_reserva = %s
-            ORDER BY d.id_detalle ASC
-            LIMIT 1
             """,
             (reserva_id,),
         )
         datos = cursor.fetchone()
         if datos and datos.get("correo"):
+            nombre_prod_resumen, cant_total = _resumen_productos_reserva(cursor, reserva_id)
             enviar_correo_reserva_rechazada(
                 destinatario=datos["correo"],
                 nombre=datos["nombre_cliente"],
                 codigo=datos["codigo"],
-                nombre_producto=datos["nombre_producto"],
-                cantidad=datos["cantidad"],
+                nombre_producto=nombre_prod_resumen,
+                cantidad=cant_total,
                 total=datos["total"],
                 fecha_retiro=datos["fecha_retiro"],
                 motivo=motivo,
@@ -1367,7 +1443,7 @@ def static_files(filename):
     else:
         return "Archivo no permitido", 404
 
-    max_age = 86400 if carpeta == "img" else 300
+    max_age = 86400 if carpeta == "img" else 0
     return send_from_directory(carpeta, archivo, max_age=max_age)
 
 
@@ -1826,28 +1902,32 @@ def admin_nueva_reserva():
             cursor = conexion.cursor(dictionary=True)
             cursor.execute(
                 """
-                SELECT id_producto, nombre, categoria, precio, descripcion, disponible,
-                       en_vitrina, se_vende_por_porciones, numero_porciones, precio_porcion,
-                       (imagen IS NOT NULL AND tipo_imagen IS NOT NULL) AS tiene_imagen
-                FROM PRODUCTO
-                WHERE disponible = TRUE
-                ORDER BY fecha_creacion DESC, id_producto DESC
+                SELECT p.id_producto, p.nombre, p.categoria, p.precio, p.descripcion,
+                       p.disponible, p.en_vitrina,
+                       COALESCE(p.se_vende_por_porciones, 0) AS se_vende_por_porciones,
+                       p.numero_porciones, p.precio_porcion,
+                       COALESCE(i.stock, CASE WHEN p.disponible = TRUE THEN 1 ELSE 0 END) AS stock,
+                       p.fecha_actualizacion,
+                       (p.imagen IS NOT NULL AND p.tipo_imagen IS NOT NULL) AS tiene_imagen
+                FROM PRODUCTO p
+                LEFT JOIN INVENTARIO i ON i.id_pastel = p.id_producto
+                WHERE p.disponible = TRUE
+                  AND COALESCE(i.stock, 1) > 0
+                  AND (COALESCE(p.se_vende_por_porciones, 0) = 0 OR p.numero_porciones IS NULL OR p.numero_porciones > 0)
+                ORDER BY p.fecha_creacion DESC, p.id_producto DESC
                 """
             )
-            productos = [_producto_publico(reg) for reg in cursor.fetchall()]
+            productos = [_producto_publico(reg, incluir_stock=True) for reg in cursor.fetchall()]
 
             cursor.execute(
                 """
                 SELECT r.id_reserva, r.codigo, r.nombre_cliente,
                        COALESCE(NULLIF(r.correo, ''), c.correo, '') AS correo, r.telefono,
-                       d.nombre_producto, d.cantidad, d.precio_unitario,
-                   COALESCE(d.es_porcion, 0) AS es_porcion,
                        r.total, r.anticipo_requerido, r.monto_pagado,
                        r.fecha_retiro, r.estado, p.metodo_pago,
                        p.estado AS pago_estado
                 FROM RESERVA r
                 LEFT JOIN CLIENTE c ON c.id_cliente = r.id_cliente
-                JOIN DETALLE_RESERVA d ON d.id_reserva = r.id_reserva
                 LEFT JOIN PAGO p ON p.id_pago = (
                     SELECT MAX(p2.id_pago) FROM PAGO p2
                     WHERE p2.id_reserva = r.id_reserva
@@ -1856,7 +1936,8 @@ def admin_nueva_reserva():
                 LIMIT 8
                 """
             )
-            ultimas_reservas = [_normalizar_reserva(row) for row in cursor.fetchall()]
+            filas_ultimas = _adjuntar_detalles_reservas(cursor, cursor.fetchall())
+            ultimas_reservas = [_normalizar_reserva(row) for row in filas_ultimas]
         except Exception as error:
             app.logger.warning("Error al preparar datos de nueva reserva: %s", error)
         finally:
@@ -1884,14 +1965,66 @@ def admin_nueva_reserva():
         flash("La sesión de seguridad venció. Vuelve a intentarlo.", "error")
         return redirect(url_for("admin_nueva_reserva"))
 
-    try:
-        producto_id = int(request.form.get("producto_id", "0"))
-        cantidad = int(request.form.get("cantidad", "1"))
-    except (ValueError, TypeError):
-        flash("Selecciona un producto y una cantidad válidos.", "error")
-        return redirect(url_for("admin_nueva_reserva"))
+    # Parsear lista de productos (multi-producto vía items_json o modo legacy de 1 producto)
+    items_json_raw = request.form.get("items_json", "").strip()
+    items_solicitados = []
+    if items_json_raw:
+        try:
+            datos_json = json.loads(items_json_raw)
+        except (ValueError, TypeError):
+            flash("No se pudo leer la lista de productos de la reserva.", "error")
+            return redirect(url_for("admin_nueva_reserva"))
+        if not isinstance(datos_json, list) or not datos_json:
+            flash("Agrega al menos un producto a la reserva.", "error")
+            return redirect(url_for("admin_nueva_reserva"))
+        if len(datos_json) > 50:
+            flash("Puedes incluir hasta 50 líneas de producto por reserva.", "error")
+            return redirect(url_for("admin_nueva_reserva"))
+        for entrada in datos_json:
+            if not isinstance(entrada, dict):
+                flash("Uno de los productos seleccionados no tiene formato válido.", "error")
+                return redirect(url_for("admin_nueva_reserva"))
+            try:
+                pid = int(entrada.get("id") or entrada.get("producto_id") or 0)
+                cant = int(entrada.get("cantidad") or 0)
+            except (ValueError, TypeError):
+                flash("Selecciona productos y cantidades válidos.", "error")
+                return redirect(url_for("admin_nueva_reserva"))
+            t_venta = str(entrada.get("tipo_venta", "completo")).strip().lower()
+            if t_venta not in {"porciones", "completo"}:
+                t_venta = "completo"
+            if pid <= 0 or cant < 1 or cant > 30:
+                flash("Cada producto debe tener una cantidad entre 1 y 30 unidades.", "error")
+                return redirect(url_for("admin_nueva_reserva"))
+            items_solicitados.append({"id": pid, "cantidad": cant, "tipo_venta": t_venta})
+    else:
+        try:
+            producto_id = int(request.form.get("producto_id", "0"))
+            cantidad = int(request.form.get("cantidad", "1"))
+        except (ValueError, TypeError):
+            flash("Selecciona un producto y una cantidad válidos.", "error")
+            return redirect(url_for("admin_nueva_reserva"))
+        tipo_venta = request.form.get("tipo_venta", "completo").strip().lower()
+        if tipo_venta not in {"porciones", "completo"}:
+            tipo_venta = "completo"
+        if producto_id <= 0 or cantidad < 1 or cantidad > 30:
+            flash("La cantidad debe estar entre 1 y 30 unidades.", "error")
+            return redirect(url_for("admin_nueva_reserva"))
+        items_solicitados.append({"id": producto_id, "cantidad": cantidad, "tipo_venta": tipo_venta})
 
-    tipo_venta = request.form.get("tipo_venta", "completo").strip().lower()
+    # Consolidar líneas repetidas del mismo producto y modalidad
+    consolidados = {}
+    for item in items_solicitados:
+        clave = (item["id"], item["tipo_venta"])
+        if clave in consolidados:
+            consolidados[clave]["cantidad"] += item["cantidad"]
+            if consolidados[clave]["cantidad"] > 30:
+                flash("La cantidad por producto no puede superar 30 unidades.", "error")
+                return redirect(url_for("admin_nueva_reserva"))
+        else:
+            consolidados[clave] = dict(item)
+    items_ordenados = list(consolidados.values())
+
     nombre = request.form.get("nombre", "").strip()
     correo = request.form.get("correo", "").strip().lower()
     telefono = request.form.get("telefono", "").strip()
@@ -1906,9 +2039,6 @@ def admin_nueva_reserva():
         return redirect(url_for("admin_nueva_reserva"))
     if not telefono or len(telefono) > 30:
         flash("Ingresa un número de teléfono de contacto.", "error")
-        return redirect(url_for("admin_nueva_reserva"))
-    if cantidad < 1 or cantidad > 30:
-        flash("La cantidad debe estar entre 1 y 30 unidades.", "error")
         return redirect(url_for("admin_nueva_reserva"))
 
     fecha = None
@@ -1941,55 +2071,85 @@ def admin_nueva_reserva():
         conexion.start_transaction()
         cursor = conexion.cursor(dictionary=True)
 
+        ids_unicos = sorted({it["id"] for it in items_ordenados})
+        placeholders = ", ".join(["%s"] * len(ids_unicos))
         cursor.execute(
-            """
-            SELECT id_producto, nombre, categoria, precio,
-                   se_vende_por_porciones, numero_porciones, precio_porcion
-            FROM PRODUCTO
-            WHERE id_producto = %s AND disponible = TRUE
+            f"""
+            SELECT p.id_producto, p.nombre, p.categoria, p.precio,
+                   p.disponible,
+                   COALESCE(p.se_vende_por_porciones, 0) AS se_vende_por_porciones,
+                   p.numero_porciones, p.precio_porcion,
+                   COALESCE(i.stock, CASE WHEN p.disponible = TRUE THEN 1 ELSE 0 END) AS stock
+            FROM PRODUCTO p
+            LEFT JOIN INVENTARIO i ON i.id_pastel = p.id_producto
+            WHERE p.id_producto IN ({placeholders})
             """,
-            (producto_id,),
+            tuple(ids_unicos),
         )
-        producto = cursor.fetchone()
-        if not producto:
-            conexion.rollback()
-            flash("El producto seleccionado no está disponible.", "error")
-            return redirect(url_for("admin_nueva_reserva"))
+        productos_bd = {row["id_producto"]: row for row in cursor.fetchall()}
 
-        permite_porciones = bool(producto.get("se_vende_por_porciones") or producto.get("categoria") == "Porciones de Pasteles")
-        es_porcion = (tipo_venta == "porciones" and permite_porciones)
-        es_bebida = bool(producto.get("categoria") == "Bebidas")
-        sin_anticipacion = es_porcion or es_bebida
+        detalles_a_insertar = []
+        porciones_a_descontar = {}
+        requiere_5_dias = False
+        total = Decimal("0.00")
+
+        for item in items_ordenados:
+            producto = productos_bd.get(item["id"])
+            if not producto or not producto.get("disponible") or int(producto.get("stock") or 0) <= 0:
+                conexion.rollback()
+                flash("Uno de los productos seleccionados ya no está disponible.", "error")
+                return redirect(url_for("admin_nueva_reserva"))
+
+            permite_porciones = bool(
+                producto.get("se_vende_por_porciones")
+                or producto.get("categoria") == "Porciones de Pasteles"
+            )
+            es_porcion = (item["tipo_venta"] == "porciones" and permite_porciones)
+            es_bebida = bool(producto.get("categoria") == "Bebidas")
+            sin_anticipacion = es_porcion or es_bebida or (producto.get("categoria") == "Porciones de Pasteles")
+            if not sin_anticipacion:
+                requiere_5_dias = True
+
+            cant = item["cantidad"]
+            if es_porcion:
+                max_porciones = int(producto.get("numero_porciones") or 0)
+                ya_solicitadas = porciones_a_descontar.get(producto["id_producto"], 0)
+                if max_porciones <= 0 or (ya_solicitadas + cant) > max_porciones:
+                    conexion.rollback()
+                    flash(
+                        f"'{producto['nombre']}' solo cuenta con {max_porciones} porción(es) disponibles.",
+                        "error",
+                    )
+                    return redirect(url_for("admin_nueva_reserva"))
+                porciones_a_descontar[producto["id_producto"]] = ya_solicitadas + cant
+                precio_unitario = Decimal(str(producto.get("precio_porcion") or producto["precio"]))
+                nombre_reserva = f"Porciones de Pasteles: {producto['nombre']}"
+            else:
+                precio_unitario = Decimal(str(producto["precio"]))
+                nombre_reserva = producto["nombre"]
+
+            subtotal = (precio_unitario * cant).quantize(Decimal("0.01"))
+            total += subtotal
+            detalles_a_insertar.append({
+                "id_producto": producto["id_producto"],
+                "nombre_reserva": nombre_reserva,
+                "precio_unitario": precio_unitario,
+                "cantidad": cant,
+                "es_porcion": es_porcion,
+            })
 
         # Validación de anticipación de fecha:
-        # Porciones de pasteles y bebidas pueden reservarse desde hoy (sin restricción de 5 días)
-        # Los demás productos requieren al menos 5 días de anticipación
-        if sin_anticipacion:
+        # Si TODOS los productos son porciones o bebidas -> desde hoy; si hay pasteles/postres completos -> mín. 5 días.
+        if requiere_5_dias:
+            if fecha_retiro < datetime.now() + timedelta(days=5):
+                conexion.rollback()
+                flash("El pedido incluye productos que requieren al menos 5 días de anticipación.", "error")
+                return redirect(url_for("admin_nueva_reserva"))
+        else:
             if fecha < date.today():
                 conexion.rollback()
                 flash("La fecha de retiro no puede ser en el pasado.", "error")
                 return redirect(url_for("admin_nueva_reserva"))
-        else:
-            if fecha_retiro < datetime.now() + timedelta(days=5):
-                conexion.rollback()
-                flash("Las reservas de pasteles completos deben realizarse con al menos 5 días de anticipación.", "error")
-                return redirect(url_for("admin_nueva_reserva"))
-
-        if es_porcion:
-            max_porciones = int(producto.get("numero_porciones") or 0)
-            if max_porciones <= 0:
-                conexion.rollback()
-                flash("Este pastel ya no tiene porciones disponibles.", "error")
-                return redirect(url_for("admin_nueva_reserva"))
-            if cantidad > max_porciones:
-                conexion.rollback()
-                flash(f"Este pastel solo rinde hasta {max_porciones} porciones. Ingresa una cantidad entre 1 y {max_porciones}.", "error")
-                return redirect(url_for("admin_nueva_reserva"))
-            precio_unitario = Decimal(str(producto.get("precio_porcion") or producto["precio"]))
-            nombre_reserva = f"Porciones de Pasteles: {producto['nombre']}"
-        else:
-            precio_unitario = Decimal(str(producto["precio"]))
-            nombre_reserva = producto["nombre"]
 
         id_cliente = None
         if correo:
@@ -2001,7 +2161,7 @@ def admin_nueva_reserva():
             if cliente_existente:
                 id_cliente = cliente_existente["id_cliente"]
 
-        total = (precio_unitario * cantidad).quantize(Decimal("0.01"))
+        total = total.quantize(Decimal("0.01"))
         anticipo = (total / 2).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         codigo = f"TB-{secrets.token_hex(4).upper()}"
 
@@ -2026,35 +2186,37 @@ def admin_nueva_reserva():
         )
         id_reserva = cursor.lastrowid
 
-        cursor.execute(
-            """
-            INSERT INTO DETALLE_RESERVA
-                (id_reserva, id_pastel, nombre_producto, precio_unitario, cantidad, es_porcion, numero_porciones)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                id_reserva,
-                producto["id_producto"],
-                nombre_reserva,
-                precio_unitario,
-                cantidad,
-                1 if es_porcion else 0,
-                cantidad if es_porcion else None,
-            ),
-        )
+        for det in detalles_a_insertar:
+            cursor.execute(
+                """
+                INSERT INTO DETALLE_RESERVA
+                    (id_reserva, id_pastel, nombre_producto, precio_unitario, cantidad, es_porcion, numero_porciones)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    id_reserva,
+                    det["id_producto"],
+                    det["nombre_reserva"],
+                    det["precio_unitario"],
+                    det["cantidad"],
+                    1 if det["es_porcion"] else 0,
+                    det["cantidad"] if det["es_porcion"] else None,
+                ),
+            )
 
         # Reducción del contador de porciones y agotado automático si llega a 0
-        if es_porcion:
-            nuevo_porciones = max(0, max_porciones - cantidad)
+        for pid_porc, descontar in porciones_a_descontar.items():
+            max_actual = int(productos_bd[pid_porc].get("numero_porciones") or 0)
+            nuevo_porciones = max(0, max_actual - descontar)
             if nuevo_porciones == 0:
                 cursor.execute(
                     "UPDATE PRODUCTO SET numero_porciones = 0, disponible = 0 WHERE id_producto = %s",
-                    (producto["id_producto"],),
+                    (pid_porc,),
                 )
             else:
                 cursor.execute(
                     "UPDATE PRODUCTO SET numero_porciones = %s WHERE id_producto = %s",
-                    (nuevo_porciones, producto["id_producto"]),
+                    (nuevo_porciones, pid_porc),
                 )
 
         cursor.execute(
@@ -2068,7 +2230,10 @@ def admin_nueva_reserva():
 
         conexion.commit()
         # NOTA IMPORTANTE: Por solicitud explícita del usuario, NO se envía correo de confirmación.
-        flash(f"¡Reserva {codigo} registrada exitosamente! Se agregó a reservas registradas.", "success")
+        flash(
+            f"¡Reserva {codigo} ({len(detalles_a_insertar)} producto(s)) registrada exitosamente! Se agregó a reservas registradas.",
+            "success",
+        )
         return redirect(url_for("admin_reservas"))
     except mysql.connector.Error as error:
         if conexion:
@@ -3483,22 +3648,20 @@ def mis_reservas():
         cursor = conexion.cursor(dictionary=True)
         cursor.execute(
             """
-            SELECT r.codigo, r.fecha_retiro, r.estado, r.total,
-                   r.anticipo_requerido, r.monto_pagado, d.nombre_producto,
-                   d.cantidad, COALESCE(d.es_porcion, 0) AS es_porcion,
-                   d.numero_porciones, p.metodo_pago, p.estado AS pago_estado
+            SELECT r.id_reserva, r.codigo, r.fecha_retiro, r.estado, r.total,
+                   r.anticipo_requerido, r.monto_pagado,
+                   p.metodo_pago, p.estado AS pago_estado
             FROM RESERVA r
-            JOIN DETALLE_RESERVA d ON d.id_reserva = r.id_reserva
             LEFT JOIN PAGO p ON p.id_pago = (
                 SELECT MAX(p2.id_pago) FROM PAGO p2
                 WHERE p2.id_reserva = r.id_reserva
             )
             WHERE r.id_cliente = %s
-            ORDER BY r.fecha_reserva DESC
+            ORDER BY r.fecha_reserva DESC, r.id_reserva DESC
             """,
             (session["id_cliente"],),
         )
-        reservas = cursor.fetchall()
+        reservas = _adjuntar_detalles_reservas(cursor, cursor.fetchall())
         return render_template(
             "mis_reservas.html",
             reservas=reservas,
@@ -3669,13 +3832,10 @@ def reserva_registrada(codigo):
         cursor = conexion.cursor(dictionary=True)
         cursor.execute(
             """
-            SELECT r.codigo, r.nombre_cliente, r.telefono, r.fecha_retiro,
+            SELECT r.id_reserva, r.codigo, r.nombre_cliente, r.telefono, r.fecha_retiro,
                    r.estado, r.total, r.anticipo_requerido, r.monto_pagado,
-                   d.nombre_producto, d.cantidad, COALESCE(d.es_porcion, 0) AS es_porcion,
-                   d.numero_porciones, p.metodo_pago,
-                   p.estado AS pago_estado
+                   p.metodo_pago, p.estado AS pago_estado
             FROM RESERVA r
-            JOIN DETALLE_RESERVA d ON d.id_reserva = r.id_reserva
             LEFT JOIN PAGO p ON p.id_pago = (
                 SELECT MAX(p2.id_pago) FROM PAGO p2
                 WHERE p2.id_reserva = r.id_reserva
@@ -3687,6 +3847,7 @@ def reserva_registrada(codigo):
         reserva = cursor.fetchone()
         if not reserva:
             abort(404)
+        _adjuntar_detalles_reservas(cursor, [reserva])
         session.setdefault("csrf_token", secrets.token_urlsafe(32))
         return render_template(
             "reserva_registrada.html",
@@ -4474,8 +4635,6 @@ def api_admin_reservas():
             """
             SELECT r.id_reserva, r.codigo, r.nombre_cliente,
                    COALESCE(NULLIF(r.correo, ''), c.correo, '') AS correo, r.telefono,
-                   d.nombre_producto, d.cantidad, d.precio_unitario,
-                   COALESCE(d.es_porcion, 0) AS es_porcion,
                    r.total, r.anticipo_requerido, r.monto_pagado,
                    r.fecha_retiro, r.estado, p.metodo_pago,
                    p.estado AS pago_estado,
@@ -4483,7 +4642,6 @@ def api_admin_reservas():
                    COALESCE(r.puntos_usados, 0) AS puntos_usados
             FROM RESERVA r
             LEFT JOIN CLIENTE c ON c.id_cliente = r.id_cliente
-            JOIN DETALLE_RESERVA d ON d.id_reserva = r.id_reserva
             LEFT JOIN PAGO p ON p.id_pago = (
                 SELECT MAX(p2.id_pago) FROM PAGO p2
                 WHERE p2.id_reserva = r.id_reserva
@@ -4491,7 +4649,8 @@ def api_admin_reservas():
             ORDER BY r.id_reserva DESC
             """
         )
-        return jsonify([_normalizar_reserva(row) for row in cursor.fetchall()])
+        filas = _adjuntar_detalles_reservas(cursor, cursor.fetchall())
+        return jsonify([_normalizar_reserva(row) for row in filas])
     except mysql.connector.Error as error:
         return _error_base_datos(error, "No se pudieron consultar las reservas del administrador.")
     finally:
@@ -4546,8 +4705,10 @@ def api_admin_reserva(reserva_id):
         return jsonify({"error": "Selecciona un estado de reserva válido."}), 400
     if "nombre_cliente" in datos and (not str(datos["nombre_cliente"]).strip() or len(str(datos["nombre_cliente"])) > 100):
         return jsonify({"error": "El nombre del cliente no es válido."}), 400
-    if "correo" in datos and datos["correo"] is not None and (not str(datos["correo"]).strip() or "@" not in str(datos["correo"]) or len(str(datos["correo"])) > 150):
-        return jsonify({"error": "El correo del cliente no es válido."}), 400
+    if "correo" in datos and datos["correo"] is not None:
+        correo_str = str(datos["correo"]).strip()
+        if correo_str and ("@" not in correo_str or len(correo_str) > 150):
+            return jsonify({"error": "El correo del cliente no es válido."}), 400
     if "telefono" in datos and (not str(datos["telefono"]).strip() or len(str(datos["telefono"])) > 30):
         return jsonify({"error": "El teléfono del cliente no es válido."}), 400
     try:
@@ -4571,9 +4732,8 @@ def api_admin_reserva(reserva_id):
         cursor.execute(
             """
             SELECT r.id_reserva, r.codigo, r.estado, r.monto_pagado, r.anticipo_requerido,
-                   r.fecha_retiro, d.id_detalle, d.precio_unitario, d.cantidad
+                   r.fecha_retiro
             FROM RESERVA r
-            JOIN DETALLE_RESERVA d ON d.id_reserva = r.id_reserva
             WHERE r.id_reserva = %s
             FOR UPDATE
             """,
@@ -4583,6 +4743,17 @@ def api_admin_reserva(reserva_id):
         if not actual:
             conexion.rollback()
             return jsonify({"error": "La reserva ya no existe."}), 404
+        cursor.execute(
+            """
+            SELECT id_detalle, precio_unitario, cantidad
+            FROM DETALLE_RESERVA
+            WHERE id_reserva = %s
+            ORDER BY id_detalle ASC
+            """,
+            (reserva_id,),
+        )
+        detalles_actuales = cursor.fetchall() or []
+        cantidad_total_actual = sum(int(d["cantidad"] or 0) for d in detalles_actuales)
         estado = datos.get("estado", actual["estado"])
         pago_registrado = Decimal(str(actual["monto_pagado"] or 0)) >= Decimal(str(actual["anticipo_requerido"] or 0))
 
@@ -4591,7 +4762,11 @@ def api_admin_reserva(reserva_id):
         for campo in ("nombre_cliente", "correo", "telefono"):
             if campo in datos:
                 asignaciones.append(f"{campo} = %s")
-                valores.append(str(datos[campo]).strip().lower() if campo == "correo" else str(datos[campo]).strip())
+                if campo == "correo":
+                    val_c = str(datos[campo] or "").strip().lower()
+                    valores.append(val_c or None)
+                else:
+                    valores.append(str(datos[campo]).strip())
 
         if fecha_retiro:
             asignaciones.append("fecha_retiro = %s")
@@ -4614,18 +4789,25 @@ def api_admin_reserva(reserva_id):
                 asignaciones.append("monto_pagado = %s")
                 valores.append(actual["anticipo_requerido"])
 
-        if cantidad is not None and cantidad != actual["cantidad"]:
+        if cantidad is not None and cantidad != cantidad_total_actual:
+            if len(detalles_actuales) > 1:
+                conexion.rollback()
+                return jsonify({"error": "No se puede editar una sola cantidad en reservas con múltiples productos."}), 400
+            if not detalles_actuales:
+                conexion.rollback()
+                return jsonify({"error": "La reserva no tiene detalle editable."}), 400
             if Decimal(str(actual["monto_pagado"] or 0)) > 0:
                 conexion.rollback()
                 return jsonify({"error": "No se puede cambiar la cantidad después de registrar un pago."}), 409
-            nuevo_total = (Decimal(str(actual["precio_unitario"])) * cantidad).quantize(Decimal("0.01"))
+            detalle_unico = detalles_actuales[0]
+            nuevo_total = (Decimal(str(detalle_unico["precio_unitario"])) * cantidad).quantize(Decimal("0.01"))
             nuevo_anticipo = (nuevo_total / 2).quantize(
                 Decimal("0.01"),
                 rounding=ROUND_HALF_UP,
             )
             cursor.execute(
                 "UPDATE DETALLE_RESERVA SET cantidad = %s WHERE id_detalle = %s",
-                (cantidad, actual["id_detalle"]),
+                (cantidad, detalle_unico["id_detalle"]),
             )
             cursor.execute(
                 """
